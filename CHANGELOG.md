@@ -3,7 +3,7 @@
 Releases are tagged `vX.Y.Z`; every tarball ships with a `checksums.txt`
 signed by the WatchFor release key. Dates are the day the tag was pushed.
 
-## Unreleased
+## 0.9.2 — 2026-11-25
 
 - **Containers on cgroup v2 are recognised.** Inside a podman container (or
   any container where `/proc/1/cgroup` reads `0::/`) the agent reported no
