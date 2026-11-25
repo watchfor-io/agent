@@ -124,6 +124,18 @@ func virtualization() string {
 	if _, err := os.Stat(filepath.Join(EtcRoot, ".dockerenv")); err == nil {
 		return "docker"
 	}
+	// On cgroup v2 /proc/1/cgroup reads "0::/" inside a container too, so
+	// these two files are the only hint left: podman writes /run/.containerenv
+	// into every container, and systemd names the runtime it detected in
+	// /run/systemd/container.
+	if _, err := os.Stat(filepath.Join(EtcRoot, "run", ".containerenv")); err == nil {
+		return "podman"
+	}
+	if b, err := os.ReadFile(filepath.Join(EtcRoot, "run", "systemd", "container")); err == nil {
+		if v := containerRuntime(strings.TrimSpace(string(b))); v != "" {
+			return v
+		}
+	}
 	if b, err := os.ReadFile(filepath.Join(procfs.Root, "1/cgroup")); err == nil {
 		s := string(b)
 		switch {
@@ -152,6 +164,21 @@ func virtualization() string {
 		return "vm"
 	}
 	return ""
+}
+
+// containerRuntime maps systemd's container name to ours. "oci" (a runtime
+// systemd can't name) becomes "container" so it can't be read as Oracle Cloud.
+func containerRuntime(v string) string {
+	switch v {
+	case "":
+		return ""
+	case "docker", "podman", "lxc", "systemd-nspawn", "wsl", "proot":
+		return v
+	case "lxc-libvirt":
+		return "lxc"
+	default:
+		return "container"
+	}
 }
 
 func readSys(p string) string {
