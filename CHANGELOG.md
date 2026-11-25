@@ -3,6 +3,14 @@
 Releases are tagged `vX.Y.Z`; every tarball ships with a `checksums.txt`
 signed by the WatchFor release key. Dates are the day the tag was pushed.
 
+## Unreleased
+
+- **Containers on cgroup v2 are recognised.** Inside a podman container (or
+  any container where `/proc/1/cgroup` reads `0::/`) the agent reported no
+  virtualization and the parent machine's hardware. It now reads
+  `/run/.containerenv` and `/run/systemd/container` and reports `podman`,
+  `systemd-nspawn`, `docker`, `lxc` or `container`.
+
 ## 0.9.1 — 2026-11-19
 
 - **Built with Go 1.27.4.** The 0.9.0 binaries were built with Go 1.27.2,

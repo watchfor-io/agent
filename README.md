@@ -581,8 +581,8 @@ Engine, Azure, Oracle Cloud, Alibaba Cloud, Tencent Cloud and Scaleway.
 `virtualization` names the provider when known (`ec2`, `gce`, `azure`,
 `oci`, `alibaba`, `tencent`, `scaleway`, `digitalocean`, `hetzner`,
 `vultr`, `linode`, `openstack`), else the hypervisor (`kvm`, `vmware`,
-`hyperv`, `xen`, `virtualbox`) or the container runtime (`docker`, `lxc`,
-`kubernetes`). ARM CPUs, which report no model name, are named from the
+`hyperv`, `xen`, `virtualbox`) or the container runtime (`docker`, `podman`,
+`lxc`, `systemd-nspawn`, `kubernetes`, or `container` when the runtime has no name). ARM CPUs, which report no model name, are named from the
 implementer and part numbers (`ARM Neoverse-N1`, or `AWS Graviton2
 (Neoverse-N1)` on EC2).
 

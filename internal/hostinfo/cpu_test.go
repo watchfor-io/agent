@@ -174,3 +174,44 @@ func TestCloudHardwareFromMetadata(t *testing.T) {
 		})
 	}
 }
+
+func TestVirtualizationContainerFiles(t *testing.T) {
+	cases := []struct {
+		name, containerenv, systemdContainer, want string
+	}{
+		{"podman (containerenv)", "engine=\"podman-5.7.0\"\n", "", "podman"},
+		{"systemd-nspawn", "", "systemd-nspawn\n", "systemd-nspawn"},
+		{"docker named by systemd", "", "docker\n", "docker"},
+		{"lxc-libvirt", "", "lxc-libvirt\n", "lxc"},
+		{"unnamed OCI runtime", "", "oci\n", "container"},
+		{"plain host", "", "", ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			fakeMachine(t, "model name\t: x\n", "Dell Inc.", "PowerEdge R640")
+			etc := t.TempDir()
+			oldEtc := EtcRoot
+			EtcRoot = etc
+			t.Cleanup(func() { EtcRoot = oldEtc })
+			if c.containerenv != "" {
+				if err := os.MkdirAll(filepath.Join(etc, "run"), 0o750); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(etc, "run", ".containerenv"), []byte(c.containerenv), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if c.systemdContainer != "" {
+				if err := os.MkdirAll(filepath.Join(etc, "run", "systemd"), 0o750); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(etc, "run", "systemd", "container"), []byte(c.systemdContainer), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := virtualization(); got != c.want {
+				t.Errorf("virtualization = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
