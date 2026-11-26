@@ -70,7 +70,9 @@ const (
 )
 
 func main() {
-	os.Exit(run(os.Args[1:]))
+	self := selfPath(os.Args[0]) // before anything can replace the binary
+	code := run(os.Args[1:])
+	os.Exit(reloadInPlace(code, self, os.Args, os.Environ(), syscall.Exec, newLogger("info")))
 }
 
 func run(args []string) int {
@@ -418,10 +420,11 @@ func openSpool(cfg *config.Config, log *slog.Logger) *spool.Spool {
 }
 
 // runDaemon is the collector loop with agent.yml and the token file under
-// watch: a valid change ends the run with ExitReload and systemd starts it
-// again on the new file, so `configure`, an editor, Ansible or a re-run
-// installer with a rotated token take effect within seconds. code is
-// non-zero only for that exit.
+// watch: a valid change ends the run with ExitReload, and main starts the
+// agent again in place on the new file (reloadInPlace), so `configure`,
+// an editor, Ansible or a re-run installer with a rotated token take
+// effect within seconds. A change the daemon could not run on is refused
+// and logged. code is non-zero only for that exit.
 func runDaemon(ctx context.Context, a *agent.Agent, configPath, tokenFile string, log *slog.Logger) (code int, err error) {
 	runCtx, cancelRun := context.WithCancel(ctx)
 	watches := 1
@@ -433,16 +436,18 @@ func runDaemon(ctx context.Context, a *agent.Agent, configPath, tokenFile string
 		}
 	}
 	go func() {
-		reload(config.Watch(runCtx, configPath, true, func(werr error) {
+		reload(config.Watch(runCtx, configPath, true, runnable(configPath), func(werr error) {
 			log.Warn("agent.yml changed but the agent would not accept it; keeping the running config", "error", werr)
 		}))
 	}()
 	if tokenFile != "" {
 		watches++
 		go func() {
-			werr := config.WatchToken(runCtx, tokenFile)
+			werr := config.WatchToken(runCtx, tokenFile, func(werr error) {
+				log.Warn("the token file changed but the agent could not use it; keeping the running token", "file", tokenFile, "error", werr)
+			})
 			if werr != nil {
-				log.Info("the token file holds a new token; restarting on it", "file", tokenFile)
+				log.Info("the token file holds a new token; reloading on it", "file", tokenFile)
 			}
 			reload(werr)
 		}()
@@ -457,7 +462,7 @@ func runDaemon(ctx context.Context, a *agent.Agent, configPath, tokenFile string
 		}
 	}
 	if changed && (err == nil || errors.Is(err, context.Canceled)) {
-		log.Info("configuration changed; restarting on it")
+		log.Info("configuration changed; reloading in place on it", "config", configPath)
 		return config.ExitReload, nil
 	}
 	return 0, err

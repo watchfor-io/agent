@@ -16,9 +16,11 @@
 #          --reinstall        download and install again even if this version is present
 #          --yes              answer the questions non-interactively: install missing
 #                             tools, enable auto-update; never reinstall unless --reinstall
-#          --plain            no colours, spinners or screen clearing (also: NO_COLOR=1,
-#                             or any output that is not a terminal)
-#          --no-clear         keep what is on the terminal
+#          --plain            no colours or spinners (also: NO_COLOR=1, or any output
+#                             that is not a terminal)
+#          --clear            clear the terminal before the output starts; by default
+#                             it stays as it is, with the command you just ran on it
+#                             (--no-clear, the old way to ask for that, still works)
 #          --uninstall        remove the agent: service, timer, cron entry, binary,
 #                             state, config with the token, and the service user
 #                             (--keep-config leaves /etc/watchfor-agent in place)
@@ -43,18 +45,24 @@ DOWNLOAD="${WATCHFOR_AGENT_DOWNLOAD_URL:-https://github.com/$REPO/releases/downl
 VERSION="${WATCHFOR_AGENT_VERSION:-latest}"
 usage() {
   cat <<'USAGE'
-usage: install.sh [--token <token>|--token -] [--server <url>] [--version <x.y.z>]
-                  [--auto-update|--no-auto-update] [--reinstall] [--uninstall [--keep-config]]
-                  [--plain] [--no-clear] [-y|--yes]
+usage: install.sh [--token <token>|--token -] [--server <url>]
+                  [--version <x.y.z>] [--auto-update|--no-auto-update]
+                  [--reinstall] [--uninstall [--keep-config]]
+                  [--plain] [--clear] [-y|--yes]
 
-  --token <token>     the host token from the dashboard; "-" asks on the terminal (not echoed)
-  --server <url>      where the agent sends (default https://ingest.watchfor.io)
-  --version <x.y.z>   install this release instead of the newest (0.7.0 or newer)
-  --auto-update       install newer signed releases daily; --no-auto-update removes the timer
-  --reinstall         download and install again even when this version is already there
-  --uninstall         remove the agent; --keep-config leaves /etc/watchfor-agent in place
+  --token <token>     the host token from the dashboard; "-" asks for it on
+                      the terminal (not echoed)
+  --server <url>      where to send (default https://ingest.watchfor.io)
+  --version <x.y.z>   install this release instead of the newest (0.7.0+)
+  --auto-update       install newer signed releases daily;
+                      --no-auto-update removes the timer
+  --reinstall         download and install again, even the same version
+  --uninstall         remove the agent; --keep-config leaves
+                      /etc/watchfor-agent in place
   --plain             no colours or progress; -y answers yes to every question
-  WATCHFOR_TOKEN      the token, for automation; WATCHFOR_AGENT_VERSION pins a version
+  --clear             clear the terminal first (by default it stays as it is)
+  WATCHFOR_TOKEN      the token, for automation
+  WATCHFOR_AGENT_VERSION  pins a version
 USAGE
 }
 
@@ -70,7 +78,9 @@ AUTO_UPDATE=""
 REINSTALL=0
 UNINSTALL=0
 KEEP_CONFIG=0
-CLEAR=1
+# The terminal is left as it is: clearing it hid the command just run, and
+# with it what to copy again when something went wrong. --clear asks for it.
+CLEAR=0
 ASSUME_YES=0
 PLAIN=0
 BIN="${WATCHFOR_AGENT_BIN:-/usr/local/bin/watchfor-agent}"
@@ -87,7 +97,8 @@ while [ $# -gt 0 ]; do
     --reinstall) REINSTALL=1; shift ;;
     --uninstall) UNINSTALL=1; shift ;;
     --keep-config) KEEP_CONFIG=1; shift ;;
-    --no-clear) CLEAR=0; shift ;;
+    --clear) CLEAR=1; shift ;;
+    --no-clear) CLEAR=0; shift ;; # the default now; older commands still pass it
     --plain) PLAIN=1; CLEAR=0; shift ;;
     -y|--yes) ASSUME_YES=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -167,7 +178,7 @@ interrupted() {
   [ -z "$STEP_LABEL" ] || printf ' while %s' "$STEP_LABEL" >&2
   printf '\n' >&2
   [ -n "$KEPT_LOG" ] && printf '  the step'"'"'s output is in %s\n' "$KEPT_LOG" >&2
-  case "$STEP_LABEL" in *installing*|*package*) printf '  a package install was cut short: run  dpkg --configure -a  (Debian) or re-run the package manager before trying again\n' >&2 ;; esac
+  case "$STEP_LABEL" in *installing*|*package*) printf '  a package install was cut short: run  dpkg --configure -a  (Debian)\n  or re-run the package manager before trying again\n' >&2 ;; esac
   exit 130
 }
 trap interrupted INT TERM
@@ -183,15 +194,19 @@ step() {
     printf '%s' "$HIDE"
     if [ "$HAVE_SETSID" = 1 ]; then setsid "$@" >"$LOG" 2>&1 < /dev/null & else "$@" >"$LOG" 2>&1 < /dev/null & fi
     STEP_PID=$!
+    # The rider gets what the line has left: an unknown width counts as 80,
+    # and a label that fills the line rides alone (a wrapped spinner line
+    # would leave a copy of itself behind on every turn).
     _i=0; _cols=$(stty size 2>/dev/null < /dev/tty | awk '{print $2}')
-    _w=$(( ${_cols:-0} - ${#_label} - 8 )); [ "$_w" -gt 10 ] 2>/dev/null || _w=60
+    [ "${_cols:-0}" -gt 0 ] 2>/dev/null || _cols=80
+    _w=$(( _cols - ${#_label} - 8 )); [ "$_w" -gt 10 ] || _w=0
     while kill -0 "$STEP_PID" 2>/dev/null; do
       set -- $SPIN
       _i=$(( (_i + 1) % $# ))
       eval "_frame=\${$((_i + 1))}"
       # The step's latest output line rides along, so a slow package
       # manager ("Waiting for cache lock…") never looks like a hang.
-      _last=$(tail -n 1 "$LOG" 2>/dev/null | tr -d '\r' | tr -cd '[:print:]' | cut -c1-"$_w")
+      _last=""; [ "$_w" = 0 ] || _last=$(tail -n 1 "$LOG" 2>/dev/null | tr -d '\r' | tr -cd '[:print:]' | cut -c1-"$_w")
       printf '\r%s%s%s%s %s%s' "$CLR" "$C_CYAN" "$_frame" "$C_OFF" "$_label" "${_last:+ $C_DIM— $_last$C_OFF}"
       sleep 0.1 2>/dev/null || sleep 1
     done
@@ -255,14 +270,16 @@ own_token() {
   [ -f "$_t" ] && [ ! -L "$_t" ] || return 0
   _d=$(dirname "$_t")
   if [ "$(stat -c %u "$_d" 2>/dev/null)" != 0 ] || [ -n "$(find "$_d" -maxdepth 0 -perm /022 2>/dev/null)" ]; then
-    note "  left $_t as it is: $_d is not a folder only root may change"
+    note "  left $_t as it is:"
+    note "  $_d is not a folder only root may change"
     return 0
   fi
   _was=$(stat -c '%U:%G %a' "$_t" 2>/dev/null || echo "?")
   [ "$_was" != "watchfor-agent:watchfor-agent 600" ] || return 0
   chown -h watchfor-agent:watchfor-agent "$_t" && chmod 0600 "$_t" \
     || fail "could not give $_t to watchfor-agent"
-  ok "token file $_t given to watchfor-agent, mode 0600 ${C_DIM}(was $_was)$C_OFF"
+  ok "token file $_t given to watchfor-agent, mode 0600"
+  note "  (it was $_was)"
 }
 
 # SERVICE_UP waits until the agent's process has been running for three
@@ -315,7 +332,7 @@ case "$(uname -m)" in
   aarch64|arm64) ARCH=arm64 ;;
   *)
     problem "unsupported architecture: $(uname -m)"
-    printf '  Releases are built for linux/amd64 and linux/arm64. For another\n  architecture build from source: https://github.com/%s#building-from-source\n\n' "$REPO" >&2
+    printf '  Releases are built for linux/amd64 and linux/arm64. For another\n  architecture, build from source:\n  https://github.com/%s#building-from-source\n\n' "$REPO" >&2
     exit 1 ;;
 esac
 CURRENT=""
@@ -487,7 +504,8 @@ if [ "$UNINSTALL" = 1 ]; then
     # (the uid may go to the next account created); a reinstall gives the
     # token back to the service account (own_token)
     if [ "$KEEP_CONFIG" = 1 ] && [ -d "$ETC" ] && chown -R root:root "$ETC" 2>/dev/null; then
-      note "  handed $ETC to root; a reinstall gives the token back to the service account"
+      note "  handed $ETC to root;"
+      note "  a reinstall gives the token back to the service account"
     fi
     if [ -e "$BIN" ]; then rm -f "$BIN" && note "  removed $BIN"; fi
     [ "${USERDEL_FAILED:-0}" = 0 ] || fail "removed watchfor-agent, except its system user"
@@ -516,17 +534,20 @@ if [ -n "$missing" ]; then
   case "$missing" in " "*" "*) what=them ;; *) what=it ;; esac
   cmd=""; [ -z "$FAMILY" ] || cmd=$(cmd_for "$FAMILY")
   if [ -n "$cmd" ] && [ "$(id -u)" -eq 0 ]; then
-    printf '  Install %s with:  %s%s%s   %s%s%s\n\n' "$what" "$C_GREEN" "$cmd" "$C_OFF" "$C_DIM" "$DISTRO_NAME" "$C_OFF" >&2
+    printf '  On %s, install %s with:\n\n    %s%s%s\n\n' "${DISTRO_NAME:-this system}" "$what" "$C_GREEN" "$cmd" "$C_OFF" >&2
     if ! interactive && [ "$ASSUME_YES" != 1 ]; then
-      fail "no terminal to ask on: install $what first ($cmd) or add -y, then run the same command again"
+      fail "no terminal to ask on: install $what first (above) or add -y,
+  then run the same command again"
     fi
     if ask "  Do you want me to install $what now?" y y; then
       printf '\n'
-      install_pkgs "$FAMILY" || failstep "package installation failed — install $what by hand and run the same command again"
+      install_pkgs "$FAMILY" || failstep "package installation failed: install $what by hand,
+  then run the same command again"
       hash -r 2>/dev/null || true
       still=""
       for t in $missing; do command -v "$t" >/dev/null 2>&1 || still="$still $t"; done
-      [ -z "$still" ] || fail "still missing after installation:$still — install $what by hand and run the same command again"
+      [ -z "$still" ] || fail "still missing after installation:$still
+  install $what by hand, then run the same command again"
       ok "installed$missing"
       printf '\n'
     else
@@ -535,8 +556,9 @@ if [ -n "$missing" ]; then
     fi
   else
     if [ -n "$cmd" ]; then
-      printf '  Install %s, then run the same command again:\n\n' "$what" >&2
-      printf '    %s%s%s   %s%s%s\n\n' "$C_GREEN" "$cmd" "$C_OFF" "$C_DIM" "$DISTRO_NAME" "$C_OFF" >&2
+      printf '  On %s, install %s with:\n\n' "${DISTRO_NAME:-this system}" "$what" >&2
+      printf '    %s%s%s\n\n' "$C_GREEN" "$cmd" "$C_OFF" >&2
+      printf '  then run the same command again.\n\n' >&2
       [ "$(id -u)" -eq 0 ] || printf '  (run this script with sudo and it can install %s for you)\n\n' "$what" >&2
     else
       printf '  Install %s with your package manager, then run the same command again:\n\n' "$what" >&2
@@ -551,7 +573,8 @@ if [ -n "$missing" ]; then
 fi
 [ "$(id -u)" -eq 0 ] || fail "run as root (sudo)"
 if [ "$TOKEN" = "-" ]; then
-  ( : < /dev/tty ) 2>/dev/null || fail "--token - needs a terminal to ask on; pass --token <token> or set WATCHFOR_TOKEN"
+  ( : < /dev/tty ) 2>/dev/null || fail "--token - needs a terminal to ask on:
+  pass --token <token> or set WATCHFOR_TOKEN"
   printf 'Host token (from the dashboard, not echoed): '
   stty -echo < /dev/tty 2>/dev/null && ECHO_OFF=1
   read -r TOKEN < /dev/tty || TOKEN=""
@@ -573,7 +596,8 @@ VER="${VERSION#v}"
 # The version ends up in URLs and file names: digits and dots only.
 printf '%s\n' "$VER" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+' || fail "not a release version: $VERSION (want x.y.z)"
 case "$VER" in
-  0.[0-6].*) fail "this installer needs watchfor-agent 0.7.0 or newer (asked for $VER): older releases carry their own install.sh on the release page" ;;
+  0.[0-6].*) fail "this installer needs watchfor-agent 0.7.0 or newer (asked for $VER);
+  older releases carry their own install.sh on the release page" ;;
 esac
 BASE="$DOWNLOAD/$TAG"
 TARBALL="watchfor-agent_${VER}_linux_${ARCH}.tar.gz"
@@ -581,7 +605,8 @@ TARBALL="watchfor-agent_${VER}_linux_${ARCH}.tar.gz"
 # An existing install turns this into an upgrade: same checks, then the
 # binary is swapped and the service restarted. Token and config stay.
 if [ "$CURRENT" = "$VER" ] && [ ! -f /etc/systemd/system/watchfor-agent.service ]; then
-  note "watchfor-agent $VER is installed but its service unit is missing: fetching the release again"
+  note "watchfor-agent $VER is installed but its service unit is missing:"
+  note "fetching the release again"
   REINSTALL=1
 fi
 if [ "$CURRENT" = "$VER" ]; then
@@ -613,9 +638,9 @@ fi
 VERIFY_SCRIPT='
 tmp=$1; base=$2; tarball=$3; bin=$4
 (cd "$tmp" && grep " $tarball\$" checksums.txt | sha256sum -c --quiet) \
-  || { echo "checksum mismatch: $tarball does not match the checksums watchfor.io serves" > "$tmp/reason"; exit 1; }
+  || { printf "checksum mismatch: %s\n  does not match the checksums watchfor.io serves\n" "$tarball" > "$tmp/reason"; exit 1; }
 $CURL -fsSL --connect-timeout 15 --max-time 60 -o "$tmp/checksums.txt.minisig" "$base/checksums.txt.minisig" \
-  || { echo "could not download the release signature ($base/checksums.txt.minisig)" > "$tmp/reason"; exit 1; }
+  || { printf "could not download the release signature:\n  %s\n" "$base/checksums.txt.minisig" > "$tmp/reason"; exit 1; }
 tar -xzf "$tmp/$tarball" -C "$tmp" watchfor-agent packaging/watchfor-agent.service \
   || { echo "could not extract $tarball" > "$tmp/reason"; exit 1; }
 install -m 0755 "$tmp/watchfor-agent" "$bin.new" \
@@ -628,7 +653,8 @@ if [ "$CURRENT" != "$VER" ] || [ "$REINSTALL" = 1 ]; then
   # The checksums come from watchfor.io, which serves them only after
   # verifying the release signature: a file swapped on GitHub cannot pass.
   step "fetching the release checksums from watchfor.io" $CURL -fsSL --connect-timeout 15 --max-time 60 -o "$TMP/checksums.txt" "$RELEASES/checksums/$TAG.txt" \
-    || failstep "could not download $RELEASES/checksums/$TAG.txt"
+    || failstep "could not download the release checksums:
+  $RELEASES/checksums/$TAG.txt"
   if [ "$TTY" = 1 ]; then
     # curl draws its own progress bar on a terminal; both lines are then
     # replaced by the one-line result.
@@ -637,16 +663,18 @@ if [ "$CURRENT" != "$VER" ] || [ "$REINSTALL" = 1 ]; then
       # curl ends its bar with a newline: clear that line, the bar, the label.
       printf '\r%s\033[1A\r%s\033[1A\r%s' "$CLR" "$CLR" "$CLR"
     else
-      printf '\n'; fail "could not download $BASE/$TARBALL"
+      printf '\n'; fail "could not download $TARBALL
+  from $BASE"
     fi
   else
-    $CURL -fsSL --connect-timeout 15 --max-time 600 -o "$TMP/$TARBALL" "$BASE/$TARBALL" || fail "could not download $BASE/$TARBALL"
+    $CURL -fsSL --connect-timeout 15 --max-time 600 -o "$TMP/$TARBALL" "$BASE/$TARBALL" || fail "could not download $TARBALL
+  from $BASE"
   fi
   size=$(wc -c < "$TMP/$TARBALL" | awk '{printf "%.1f MB", $1/1048576}')
   ok "downloaded $TARBALL ${C_DIM}($size)$C_OFF"
   step "verifying the sha256 and the release signature" sh -c "$VERIFY_SCRIPT" sh "$TMP" "$BASE" "$TARBALL" "$BIN" \
     || fail "$(cat "$TMP/reason" 2>/dev/null || echo "verification failed")"
-  ok "verified sha256 (checksums from watchfor.io) and release signature ${C_DIM}(agent built-in key)$C_OFF"
+  ok "verified sha256 ${C_DIM}(watchfor.io checksums)$C_OFF, release signature ${C_DIM}(built-in key)$C_OFF"
   verify_state="sha256 via watchfor.io + signature (agent key)"
   # The verified, staged binary takes its place; the unit that shipped in
   # the same tarball is installed further down.
@@ -663,9 +691,12 @@ id -u watchfor-agent >/dev/null 2>&1 || SVC_ID=$(pick_uid)
 step "creating the service user and directories" sh -c '
   if ! id -u watchfor-agent >/dev/null 2>&1; then
     if [ -n "$3" ]; then
+      # The id is above SYS_UID_MAX on purpose (pick_uid); -K raises the
+      # limit for this one call, or useradd warns that the uid is greater
+      # than SYS_UID_MAX 999. Every shadow useradd/groupadd has -K.
       getent group watchfor-agent >/dev/null 2>&1 || grep -q "^watchfor-agent:" /etc/group \
-        || groupadd --system --gid "$3" watchfor-agent
-      useradd --system --uid "$3" --gid watchfor-agent --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin watchfor-agent
+        || groupadd -K SYS_GID_MAX=61183 --system --gid "$3" watchfor-agent
+      useradd -K SYS_UID_MAX=61183 -K SYS_GID_MAX=61183 --system --uid "$3" --gid watchfor-agent --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin watchfor-agent
     else
       useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin --user-group watchfor-agent
     fi
@@ -673,7 +704,8 @@ step "creating the service user and directories" sh -c '
   install -d -m 0750 -o root -g watchfor-agent "$1"
   install -d -m 0700 -o watchfor-agent -g watchfor-agent "$2"' sh "$ETC" "$LIB" "$SVC_ID" \
   || failstep "could not create the watchfor-agent user or its directories"
-ok "service user watchfor-agent (uid $(id -u watchfor-agent)), $ETC, $LIB"
+ok "service user watchfor-agent (uid $(id -u watchfor-agent))"
+ok "directories $ETC and $LIB"
 
 TOKEN_CHANGED=0
 if [ -n "$TOKEN" ]; then
@@ -691,7 +723,7 @@ if [ ! -f "$ETC/agent.yml" ]; then
   # watch is editing a list.
   step "writing $ETC/agent.yml (detecting mounts, disks, interfaces)" "$BIN" config init -server "$SERVER" -token-file "$ETC/token" -spool-dir "$LIB" -out "$ETC/agent.yml" \
     || failstep "could not write $ETC/agent.yml"
-  ok "config written: $ETC/agent.yml ${C_DIM}(what this machine has is listed inside)$C_OFF"
+  ok "config written: $ETC/agent.yml ${C_DIM}(lists what this machine has)$C_OFF"
 else
   ok "config kept: $ETC/agent.yml"
 fi
@@ -704,39 +736,60 @@ TOKEN_PATH=$("$BIN" config get -config "$ETC/agent.yml" server.token_file 2>/dev
 own_token "${TOKEN_PATH:-$ETC/token}"
 
 # ── auto-update: ask when no flag decided it ─────────────────────────────
+# The questions are wrapped by hand: the output is built for 80 columns.
 if [ -z "$AUTO_UPDATE" ]; then
   if systemctl is-enabled -q watchfor-agent-update.timer 2>/dev/null; then
     if interactive; then
-      if ask "  Auto-update is on (a newer signed release the server reports is installed daily). Keep it on?" y y; then AUTO_UPDATE=1; else AUTO_UPDATE=0; fi
+      if ask "  Auto-update is on: a newer signed release the server reports is
+  installed daily. Keep it on?" y y; then AUTO_UPDATE=1; else AUTO_UPDATE=0; fi
     fi
   elif interactive || [ "$ASSUME_YES" = 1 ]; then
-    if ask "  Enable daily auto-update? It installs newer signed releases the server reports and restarts the agent." y n; then AUTO_UPDATE=1; else AUTO_UPDATE=0; fi
+    if ask "  Daily auto-update installs newer signed releases the server reports
+  and restarts the agent. Enable it?" y n; then AUTO_UPDATE=1; else AUTO_UPDATE=0; fi
   fi
 fi
+# Auto-update: the agent owns the timer and the updates.auto line in
+# agent.yml. Written before the service starts: a running agent restarts
+# on a changed agent.yml, and a fresh install would start it twice.
+CONFIG_SUM=$(sha256sum "$ETC/agent.yml" 2>/dev/null | cut -c1-64 || true)
+case "$AUTO_UPDATE" in
+  1|0)
+    if [ "$AUTO_UPDATE" = 1 ]; then _au=on; else _au=off; fi
+    step "turning auto-update $_au" "$BIN" auto-update -config "$ETC/agent.yml" "$_au" || failstep "could not turn auto-update $_au" ;;
+esac
+CONFIG_CHANGED=0
+[ "$CONFIG_SUM" = "$(sha256sum "$ETC/agent.yml" 2>/dev/null | cut -c1-64 || true)" ] || CONFIG_CHANGED=1
 
 # ── systemd ──────────────────────────────────────────────────────────────
+# A service that is not running is started once, on everything above
+# (binary, token, agent.yml). One that is running is restarted only when
+# what it runs on changed: a new version, a new token, agent.yml (the
+# auto-update line), or --reinstall — here, where the check below sees it.
+WAS_RUNNING=0
+systemctl is-active -q watchfor-agent 2>/dev/null && WAS_RUNNING=1
+RESTART=0
+if [ -n "$CURRENT" ] && [ "$CURRENT" != "$VER" ]; then RESTART=1; fi
+if [ "$TOKEN_CHANGED" = 1 ] || [ "$CONFIG_CHANGED" = 1 ] || [ "$REINSTALL" = 1 ]; then RESTART=1; fi
 step "installing the systemd service" sh -c '
   unit=/etc/systemd/system/watchfor-agent.service
   # the unit ships in the verified tarball; an unchanged install keeps its own
   [ ! -f "$1/packaging/watchfor-agent.service" ] || install -m 0644 "$1/packaging/watchfor-agent.service" "$unit"
   [ -f "$unit" ] || { echo "no unit file: $unit" >&2; exit 1; }
   systemctl daemon-reload
-  systemctl enable -q --now watchfor-agent
-  # a new version, or a rotated token, needs the running agent restarted
-  if { [ -n "$2" ] && [ "$2" != "$3" ]; } || [ "$4" = 1 ]; then systemctl try-restart watchfor-agent; fi' sh "$TMP" "$CURRENT" "$VER" "$TOKEN_CHANGED" \
+  if [ "$2" = 1 ]; then
+    systemctl enable -q watchfor-agent
+    [ "$3" != 1 ] || systemctl restart watchfor-agent
+  else
+    systemctl enable -q --now watchfor-agent
+  fi' sh "$TMP" "$WAS_RUNNING" "$RESTART" \
   || failstep "could not enable the systemd service"
+if [ "$WAS_RUNNING" = 1 ]; then HOW=restarted; else HOW=started; fi
 # The service and a cron entry both would run the agent twice over (the
 # second steps aside, but starts every minute for nothing).
 if [ -f /etc/cron.d/watchfor-agent ]; then
   rm -f /etc/cron.d/watchfor-agent && ok "removed /etc/cron.d/watchfor-agent ${C_DIM}(the service runs the agent now)$C_OFF"
 fi
-[ "$TOKEN_CHANGED" != 1 ] || [ -z "$CURRENT" ] || ok "new token in place; the agent restarted on it"
-# Auto-update: the agent owns the timer and the updates.auto line in agent.yml.
-case "$AUTO_UPDATE" in
-  1|0)
-    if [ "$AUTO_UPDATE" = 1 ]; then _au=on; else _au=off; fi
-    step "turning auto-update $_au" "$BIN" auto-update -config "$ETC/agent.yml" "$_au" || failstep "could not turn auto-update $_au" ;;
-esac
+[ "$TOKEN_CHANGED" != 1 ] || [ -z "$CURRENT" ] || ok "new token in place; the agent $HOW on it"
 # "running" only once it is: a unit whose agent exits at once (a token it
 # cannot read, an agent.yml it refuses) is "activating (auto-restart)"
 # between attempts, and `systemctl enable --now` succeeds all the same.
@@ -744,15 +797,18 @@ if [ -n "$TOKEN" ] || [ -s "${TOKEN_PATH:-$ETC/token}" ]; then
   step "checking that the service stays up" sh -c "$SERVICE_UP" \
     || { problem "watchfor-agent does not stay running — what it said:"
          journalctl -u watchfor-agent -n 8 --no-pager -o cat 2>/dev/null | sed 's/^/    /' >&2
-         fail "the service is not running: fix the above, then: sudo systemctl restart watchfor-agent (sudo watchfor-agent health helps)"; }
+         fail "the service is not running. Fix the above, then:
+    sudo systemctl restart watchfor-agent    (sudo watchfor-agent health helps)"; }
 fi
 if [ -n "$CURRENT" ] && [ "$CURRENT" != "$VER" ]; then
-  ok "service restarted on watchfor-agent $VER"
-  service_state="watchfor-agent, restarted, runs as user watchfor-agent"
+  ok "service $HOW on watchfor-agent $VER"
+  service_state="watchfor-agent, $HOW, runs as user watchfor-agent"
 elif [ "$REINSTALL" = 1 ]; then
-  systemctl try-restart watchfor-agent
-  ok "reinstalled watchfor-agent $VER and restarted the service"
-  service_state="reinstalled and restarted, runs as user watchfor-agent"
+  ok "reinstalled watchfor-agent $VER and $HOW the service"
+  service_state="reinstalled and $HOW, runs as user watchfor-agent"
+elif [ "$WAS_RUNNING" = 1 ] && [ "$RESTART" = 1 ]; then
+  ok "service restarted and running"
+  service_state="watchfor-agent, restarted, runs as user watchfor-agent"
 else
   ok "service enabled and running"
   service_state="watchfor-agent, running as user watchfor-agent"

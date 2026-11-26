@@ -13,8 +13,12 @@ Restart=always
 RestartSec=5s
 # Exit 3 = the server rejected the token; restarting would only repeat it.
 RestartPreventExitStatus=3
-# Exit 75 = agent.yml changed and validated; the agent asks to be started
-# again on the new file (no 5 s wait for that one).
+# A changed agent.yml or token file that validates: the agent starts
+# itself again in place (exec, same PID; the unit stays active). Exit 75
+# is the fallback when it cannot: a clean exit, not a failure (no "Failed
+# with result 'exit-code'"), restarted even under a drop-in that sets
+# Restart=on-failure, after RestartSec like any restart.
+SuccessExitStatus=75
 RestartForceExitStatus=75
 Environment=GOMAXPROCS=2
 

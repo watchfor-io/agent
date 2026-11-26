@@ -82,7 +82,10 @@ it — prefer that on a shared machine, since a token given on the command
 line shows in `ps` and in sudo's log; `WATCHFOR_TOKEN=…` in the
 environment works for automation.
 Progress, colours and the summary box appear only on a terminal; `--plain`
-(or `NO_COLOR=1`) keeps the output to plain lines for logs and CI. The release signature is always verified; there is no switch to skip it. Once an
+(or `NO_COLOR=1`) keeps the output to plain lines for logs and CI. The
+output fits an 80-column terminal, and the terminal is not cleared: the
+command you ran stays on screen above it (`--clear` clears it first;
+`--no-clear`, from before that was the default, is still accepted). The release signature is always verified; there is no switch to skip it. Once an
 agent is installed, the same command upgrades it: the new release is
 downloaded, verified and swapped in, and the service restarted; token and
 `agent.yml` stay.
@@ -125,8 +128,8 @@ No script, no surprises — four steps:
 tar -xzf watchfor-agent_<version>_linux_amd64.tar.gz
 sudo install -m 0755 watchfor-agent /usr/local/bin/watchfor-agent
 getent passwd 60578; getent group 60578; ps -o pid= -u 60578   # nothing printed: free (else try 60579 …, up to 61183 — see Install)
-sudo groupadd --system --gid 60578 watchfor-agent
-sudo useradd --system --uid 60578 --gid watchfor-agent --no-create-home --shell /usr/sbin/nologin watchfor-agent
+sudo groupadd -K SYS_GID_MAX=61183 --system --gid 60578 watchfor-agent   # -K: the id is above SYS_*_MAX on purpose; no warning
+sudo useradd -K SYS_UID_MAX=61183 --system --uid 60578 --gid watchfor-agent --no-create-home --shell /usr/sbin/nologin watchfor-agent
 sudo install -d -m 0750 -o root -g watchfor-agent /etc/watchfor-agent
 sudo install -d -m 0700 -o watchfor-agent -g watchfor-agent /var/lib/watchfor-agent
 ```
@@ -462,11 +465,17 @@ modules:
     per_core: true                          # one cpu.usage_pct series per core
 ```
 
-A running agent watches `agent.yml` (one `stat()` every 30 seconds) and
-restarts itself on a change that validates — so `configure`, an editor or
-Ansible take effect within half a minute, without a restart by hand. A change the agent would not accept is
-logged and ignored; the running config stays. Batches keep flowing: the
-spool holds the one or two seconds of the restart.
+A running agent watches `agent.yml` and its token file (one `stat()` every
+30 seconds) and starts itself again in place on a change that validates:
+the same process (it execs its own binary, so the PID, the unit and the
+journal stream stay), on the new file, within a second of noticing it — so
+`configure`, an editor or Ansible take effect within half a minute, without
+a restart by hand. A change the agent would not accept is logged and
+ignored and the running config stays; that includes a file it could not
+run on — the token or `server.url` taken out, a module setting it refuses,
+an `agent.yml` other users could write, a token file with two lines or
+readable by others. Batches keep flowing: the spool holds the moment of
+the reload.
 
 `watchfor-agent config detect` prints what the collectors see — CPU,
 memory, hardware, every mount with its size, whole disks, interfaces — so
@@ -725,7 +734,7 @@ gh attestation verify watchfor-agent_0.7.0_linux_amd64.tar.gz --repo watchfor-io
 | 3 | the server has rejected the token repeatedly for over an hour — the host was removed or its token rotated; a single rejection is spooled and retried; the unit does not restart on 3 (a plan that does not take the host is never exit 3) |
 | 10 | `upgrade -check`: a newer release is available |
 | 1 (health) | `health`: at least one check failed |
-| 75 | `agent.yml` changed and validated; the daemon asks to be started again on the new file, which the unit does at once |
+| 75 | `agent.yml` (or the token file) changed and validated, and the daemon could not start itself again in place (it normally does, without exiting); it asks the service manager to start it again on the new file. The unit counts it as a clean exit (`SuccessExitStatus=75`) and starts the agent again after `RestartSec` (5 s) |
 
 ## Contributing a module
 
