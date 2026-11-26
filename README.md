@@ -465,11 +465,17 @@ modules:
     per_core: true                          # one cpu.usage_pct series per core
 ```
 
-A running agent watches `agent.yml` (one `stat()` every 30 seconds) and
-restarts itself on a change that validates — so `configure`, an editor or
-Ansible take effect within half a minute, without a restart by hand. A change the agent would not accept is
-logged and ignored; the running config stays. Batches keep flowing: the
-spool holds the one or two seconds of the restart.
+A running agent watches `agent.yml` and its token file (one `stat()` every
+30 seconds) and starts itself again in place on a change that validates:
+the same process (it execs its own binary, so the PID, the unit and the
+journal stream stay), on the new file, within a second of noticing it — so
+`configure`, an editor or Ansible take effect within half a minute, without
+a restart by hand. A change the agent would not accept is logged and
+ignored and the running config stays; that includes a file it could not
+run on — the token or `server.url` taken out, a module setting it refuses,
+an `agent.yml` other users could write, a token file with two lines or
+readable by others. Batches keep flowing: the spool holds the moment of
+the reload.
 
 `watchfor-agent config detect` prints what the collectors see — CPU,
 memory, hardware, every mount with its size, whole disks, interfaces — so
@@ -728,7 +734,7 @@ gh attestation verify watchfor-agent_0.7.0_linux_amd64.tar.gz --repo watchfor-io
 | 3 | the server has rejected the token repeatedly for over an hour — the host was removed or its token rotated; a single rejection is spooled and retried; the unit does not restart on 3 (a plan that does not take the host is never exit 3) |
 | 10 | `upgrade -check`: a newer release is available |
 | 1 (health) | `health`: at least one check failed |
-| 75 | `agent.yml` (or the token file) changed and validated; the daemon asks to be started again on the new file. The unit counts it as a clean exit (`SuccessExitStatus=75`) and starts the agent again after `RestartSec` (5 s) |
+| 75 | `agent.yml` (or the token file) changed and validated, and the daemon could not start itself again in place (it normally does, without exiting); it asks the service manager to start it again on the new file. The unit counts it as a clean exit (`SuccessExitStatus=75`) and starts the agent again after `RestartSec` (5 s) |
 
 ## Contributing a module
 

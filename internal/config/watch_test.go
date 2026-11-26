@@ -81,7 +81,7 @@ func TestWatchReloadsOnlyOnValidChange(t *testing.T) {
 	look, returned := steppedClock(t, done)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go func() { done <- Watch(ctx, p, true, func(err error) { invalid <- err }) }()
+	go func() { done <- Watch(ctx, p, true, nil, func(err error) { invalid <- err }) }()
 	look("before anything changed") // the watcher has taken its first look at the file
 
 	// broken file: reported, not reloaded
@@ -119,7 +119,7 @@ func TestWatchIgnoresTheEmptyFileOfASaveInPlace(t *testing.T) {
 	look, _ := steppedClock(t, done)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go func() { done <- Watch(ctx, p, true, func(err error) { invalid <- err }) }()
+	go func() { done <- Watch(ctx, p, true, nil, func(err error) { invalid <- err }) }()
 	look("before anything changed")
 
 	for _, mid := range []string{"", "\n", "  \n\n"} {
@@ -153,7 +153,7 @@ func TestRestoringAfterARejectedEditIsNoChange(t *testing.T) {
 	look, _ := steppedClock(t, done)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go func() { done <- Watch(ctx, path, true, func(err error) { invalid <- err }) }()
+	go func() { done <- Watch(ctx, path, true, nil, func(err error) { invalid <- err }) }()
 	look("before anything changed")
 	write(validYAML + "bogus: 1\n")
 	look("on an invalid file")
@@ -181,7 +181,7 @@ func TestWatchTokenReloadsOnNewToken(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	look, returned := steppedClock(t, done)
-	go func() { done <- WatchToken(ctx, p) }()
+	go func() { done <- WatchToken(ctx, p, nil) }()
 	look("before anything changed")
 
 	write("wfh_old\n") // touched
@@ -191,5 +191,81 @@ func TestWatchTokenReloadsOnNewToken(t *testing.T) {
 	write("wfh_new\n")
 	if err := returned(); !errors.Is(err, ErrReload) {
 		t.Fatalf("new token: %v, want ErrReload", err)
+	}
+}
+
+// The daemon refuses a file it could not run on — here, one that drops
+// the token — like a broken one: reported once, no reload. accept sees
+// the parsed config of every change.
+func TestWatchRefusesWhatAcceptRejects(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "agent.yml")
+	write := writer(t, p)
+	write(validYAML)
+	invalid := make(chan error, 4)
+	done := make(chan error, 1)
+	look, returned := steppedClock(t, done)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	noToken := errors.New("no token")
+	accept := func(c *Config) error {
+		if !c.HasToken() {
+			return noToken
+		}
+		return nil
+	}
+	go func() { done <- Watch(ctx, p, true, accept, func(err error) { invalid <- err }) }()
+	look("before anything changed")
+
+	write("server:\n  url: https://ingest.example\ninterval: 15s\n") // the token line removed
+	look("on a config without a token")
+	if len(invalid) != 1 || !errors.Is(<-invalid, noToken) {
+		t.Fatal("the config without a token was not reported as refused")
+	}
+	write("server:\n  url: https://ingest.example\ninterval: 15s\n") // touched again
+	look("on the same refused config")
+	if len(invalid) != 0 {
+		t.Fatal("the same refused config was reported twice")
+	}
+	write(strings.Replace(validYAML, "15s", "30s", 1)) // the token is back
+	if err := returned(); !errors.Is(err, ErrReload) {
+		t.Fatalf("got %v, want ErrReload", err)
+	}
+}
+
+// A token file the agent could not start on is not a new token: it is
+// reported once and the running token stays.
+func TestWatchTokenRefusesAnUnusableFile(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "token")
+	write := writer(t, p)
+	write("wfh_old\n")
+	invalid := make(chan error, 4)
+	done := make(chan error, 1)
+	look, returned := steppedClock(t, done)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { done <- WatchToken(ctx, p, func(err error) { invalid <- err }) }()
+	look("before anything changed")
+
+	write("wfh_one\nwfh_two\n") // two tokens pasted
+	look("on a token file with two lines")
+	if len(invalid) != 1 {
+		t.Fatalf("%d reports for a two-line token file, want 1", len(invalid))
+	}
+	<-invalid
+	write("wfh_new\n")
+	if err := os.Chmod(p, 0o644); err != nil { // readable by everyone
+		t.Fatal(err)
+	}
+	look("on a token file other users can read")
+	if len(invalid) != 1 {
+		t.Fatalf("%d reports for a world-readable token file, want 1", len(invalid))
+	}
+	<-invalid
+	if err := os.Chmod(p, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	write("wfh_new2\n")
+	if err := returned(); !errors.Is(err, ErrReload) {
+		t.Fatalf("new usable token: %v, want ErrReload", err)
 	}
 }

@@ -31,12 +31,25 @@ signed by the WatchFor release key. Dates are the day the tag was pushed.
   `updates.auto` before the service starts, starts a stopped service once,
   and restarts a running one only when its version, token or `agent.yml`
   changed (or for `--reinstall`).
-- **A restart on a changed `agent.yml` is no longer logged as a failure.**
-  Exit 75 (the agent asking to be started again on a changed `agent.yml` or
-  token file) is now a clean exit for systemd (`SuccessExitStatus=75`). The
-  unit's comment said there was no 5-second wait for it; systemd has no
-  per-exit-code delay, so the comment now says so. `watchfor-agent upgrade`
-  and `health -fix` replace an unmodified unit from an earlier release.
+- **A changed `agent.yml` takes effect at once, without a "failed"
+  restart.** On a change that validated, the agent exited with 75 and
+  systemd logged "Failed with result 'exit-code'" and waited 5 seconds
+  (`RestartSec`) before starting it again; the unit's comment said there was
+  no wait. The agent now starts itself again in place (it execs its own
+  binary, by the path it was started from, so a binary `upgrade` has just
+  replaced is the one that runs): same PID, the unit stays active, nothing
+  in the journal but the reload line and the new start. Exit 75 is left as
+  the fallback when that is not possible, and the unit now counts it as a
+  clean exit (`SuccessExitStatus=75`). `watchfor-agent upgrade` and
+  `health -fix` replace an unmodified unit from an earlier release.
+- **An edit the agent could not run on is refused.** Taking the token or
+  `server.url` out of `agent.yml` passed as a valid change: the agent
+  restarted, then stopped with "no token" and was started again every 5
+  seconds. The watch now checks what the start checks — a token, a server,
+  module settings, an `agent.yml` no other user can write — and a token file
+  must hold one token, readable only by its owner. A change that fails is
+  logged ("would not accept it; keeping the running config") and the agent
+  keeps running on what it has.
 - **Saving `agent.yml` in place can no longer restart the agent on an empty
   file.** An editor that truncates and then writes leaves the file empty
   for a moment; if the agent's 30-second check landed there, the empty file
