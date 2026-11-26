@@ -3,6 +3,47 @@
 Releases are tagged `vX.Y.Z`; every tarball ships with a `checksums.txt`
 signed by the WatchFor release key. Dates are the day the tag was pushed.
 
+## Unreleased
+
+- **The installer no longer clears the terminal.** Running the one-line
+  install wiped the screen first, so the command you had just run — and the
+  token flag you might want to check — disappeared behind the banner. The
+  terminal now stays as it is; `--clear` clears it first for those who want
+  the old look, and `--no-clear` is still accepted (it is the default now).
+- **The installer's output fits an 80-column terminal.** The auto-update
+  question (112 characters) and three of the ✓ lines (87–89) were wider
+  than a default terminal and wrapped in the middle of a word; `--help` and
+  several error messages were too. Every line the installer writes itself
+  now fits in 80 columns, and the spinner leaves out the step's last output
+  line when the label alone fills the line, instead of wrapping and leaving
+  copies of itself behind.
+- **No useradd warning during the install.** The service account gets a uid
+  from 60578–61183 on purpose (see Install in the README), which is above
+  `SYS_UID_MAX`, so `useradd --system` printed "uid 60578 is greater than
+  SYS_UID_MAX 999" next to the spinner on Debian 12, Ubuntu 24.04 and
+  Rocky Linux 9. The installer now raises that limit for its own call
+  (`-K SYS_UID_MAX=61183`); nothing changes in `/etc/login.defs`.
+- **A fresh install starts the agent once.** The service was started, then
+  restarted in the same second for the token it had just been started with,
+  and then the auto-update answer was written to `agent.yml`, which made the
+  running agent restart once more about 30 seconds later — logged by
+  systemd as "Failed with result 'exit-code'". The installer now writes
+  `updates.auto` before the service starts, starts a stopped service once,
+  and restarts a running one only when its version, token or `agent.yml`
+  changed (or for `--reinstall`).
+- **A restart on a changed `agent.yml` is no longer logged as a failure.**
+  Exit 75 (the agent asking to be started again on a changed `agent.yml` or
+  token file) is now a clean exit for systemd (`SuccessExitStatus=75`). The
+  unit's comment said there was no 5-second wait for it; systemd has no
+  per-exit-code delay, so the comment now says so. `watchfor-agent upgrade`
+  and `health -fix` replace an unmodified unit from an earlier release.
+- **Saving `agent.yml` in place can no longer restart the agent on an empty
+  file.** An editor that truncates and then writes leaves the file empty
+  for a moment; if the agent's 30-second check landed there, the empty file
+  passed as a valid config (all defaults) and the agent restarted onto
+  whatever the save turned out to be, even a broken file. An empty file now
+  counts as no change, as it already did for the token file.
+
 ## 0.9.2 — 2026-11-25
 
 - **Containers on cgroup v2 are recognised.** Inside a podman container (or

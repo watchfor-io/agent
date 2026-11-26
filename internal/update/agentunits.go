@@ -32,7 +32,8 @@ const (
 // is left alone. Add the old hash here whenever packaging/ changes.
 var shipped = map[string]map[string]bool{
 	ServiceUnit: {
-		"0498223390961050a360a0842c7c92480ef712ef5ee4f662d30d0507bedeb16d": true, // 0.7.0 – 0.8.2
+		"0498223390961050a360a0842c7c92480ef712ef5ee4f662d30d0507bedeb16d": true, // 0.7.0 – 0.9.2
+		"0873cccc7cbb85f11328e86b185cac4c6b0f5854e3235bdc4a5cfc448c3bb5bd": true, // 0.9.3: SuccessExitStatus=75
 	},
 	"watchfor-agent.cron": {
 		"4b01f2bbb6eba1a3f53a34794d868cddcb79614c123ac4f0a5c7cabbac8c23f8": true, // 0.7.0 – 0.8.2

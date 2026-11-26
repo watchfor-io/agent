@@ -21,6 +21,8 @@ func TestUnitFileMatchesTheExitCodes(t *testing.T) {
 	for _, want := range []string{
 		"RestartPreventExitStatus=" + strconv.Itoa(exitAuth),
 		"RestartForceExitStatus=" + strconv.Itoa(config.ExitReload),
+		// a reload is a clean exit: no "Failed with result" in the journal
+		"SuccessExitStatus=" + strconv.Itoa(config.ExitReload),
 	} {
 		if !strings.Contains(string(unit), want+"\n") {
 			t.Errorf("the unit lacks %q", want)

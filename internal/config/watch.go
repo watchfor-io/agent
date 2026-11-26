@@ -17,7 +17,7 @@ import (
 var ErrReload = errors.New("config changed")
 
 // ExitReload is the exit status for "restart me on the new config"; the
-// unit's RestartForceExitStatus lists it.
+// unit lists it as SuccessExitStatus and RestartForceExitStatus.
 const ExitReload = 75
 
 // WatchInterval is how often the file's size and mtime are checked — one
@@ -26,27 +26,37 @@ const ExitReload = 75
 // edits agent.yml often enough for the wait to matter.
 var WatchInterval = 30 * time.Second // a variable so tests can hurry it
 
+// newTicker is the clock the watchers look on; tests swap it for one they
+// step by hand, so what they check never depends on how busy the machine is.
+var newTicker = func(d time.Duration) (<-chan time.Time, func()) {
+	t := time.NewTicker(d)
+	return t.C, t.Stop
+}
+
 // Watch blocks until ctx ends (nil) or the file at path changes into a
 // valid config (ErrReload). withToken says whether the token source must
-// resolve for the file to count as valid — true for the daemon.
+// resolve for the file to count as valid — true for the daemon. An empty
+// file is no change: it is what an editor saving in place (truncate, then
+// write) leaves for a moment, and on its own it would parse as all
+// defaults and restart the agent onto whatever the save ends up as.
 func Watch(ctx context.Context, path string, withToken bool, onInvalid func(err error)) error {
 	last, lastSum := statAndSum(path)
 	var badSum []byte // the last version that was refused
-	t := time.NewTicker(WatchInterval)
-	defer t.Stop()
+	tick, stop := newTicker(WatchInterval)
+	defer stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-t.C:
+		case <-tick:
 			st, err := os.Stat(path)
 			if err != nil || (st.Size() == last.size && st.ModTime().Equal(last.mtime)) {
 				continue
 			}
 			cur, sum := statAndSum(path)
 			last = cur
-			if sum == nil || bytes.Equal(sum, lastSum) {
-				continue // touched, not changed (Ansible, editors) — or unreadable
+			if sum == nil || bytes.Equal(sum, lastSum) || len(bytes.TrimSpace(cur.data)) == 0 {
+				continue // touched, not changed (Ansible, editors), mid-save — or unreadable
 			}
 			if _, err := parseConfig(bytes.NewReader(cur.data), withToken); err != nil {
 				if !bytes.Equal(sum, badSum) { // say it once per broken version
@@ -88,13 +98,13 @@ func statAndSum(path string) (fileState, []byte) {
 // hours. A file emptied or removed mid-edit is no change.
 func WatchToken(ctx context.Context, path string) error {
 	last, lastSum := statAndSum(path)
-	t := time.NewTicker(WatchInterval)
-	defer t.Stop()
+	tick, stop := newTicker(WatchInterval)
+	defer stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-t.C:
+		case <-tick:
 			st, err := os.Stat(path)
 			if err != nil || (st.Size() == last.size && st.ModTime().Equal(last.mtime)) {
 				continue
