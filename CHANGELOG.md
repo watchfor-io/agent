@@ -56,6 +56,9 @@ signed by the WatchFor release key. Dates are the day the tag was pushed.
   passed as a valid config (all defaults) and the agent restarted onto
   whatever the save turned out to be, even a broken file. An empty file now
   counts as no change, as it already did for the token file.
+- `github.com/charmbracelet/x/ansi` 0.11.10, which caps how many parameters
+  it reads from one escape sequence. The agent's terminal screens show
+  process names and other text it does not control.
 
 ## 0.9.2 — 2026-11-25
 
