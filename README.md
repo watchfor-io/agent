@@ -18,6 +18,15 @@ About the agent itself — what it collects, how it is secured, how to verify a
 release: [watchfor.io/agent](https://watchfor.io/agent). Dashboard-side docs:
 [watchfor.io/docs/hosts](https://watchfor.io/docs/hosts).
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/live-dark.webp">
+  <img alt="The watchfor-agent screen in a terminal on host web-1: the menu with Overview, Settings and Maintenance on the left, and the Live pane on the right with bars for CPU, memory and swap, the load average, one disk, one network interface and the busiest processes." src="docs/images/live.webp" width="880">
+</picture>
+
+**Live** — CPU, memory, swap, load, disks, network and the busiest
+processes, sampled every two seconds. `watchfor-agent` with no command
+opens this screen on the host; see [The screen](#the-screen).
+
 ## Install
 
 ```sh
@@ -316,6 +325,32 @@ The menu is three groups:
   the pane in front of you, Space changes a value, Esc leaves it.
 - **Maintenance** — Update, Health check, Service & log, Reinstall &
   reset.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/processes-dark.webp">
+  <img alt="The Processes settings pane of the watchfor-agent screen: a choice of off, top 5, top 10 or top 20 busiest processes to report, with top 10 selected, and below it nginx and watchfor-agent from the processes running now, each with its count, memory and user, ready to tick for watching." src="docs/images/processes.webp" width="880">
+</picture>
+
+**Processes** — how many of the busiest processes each batch carries, and
+the processes running now to tick for watching.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/health-check-dark.webp">
+  <img alt="The Health check pane of the watchfor-agent screen: config file, agent binary, service user, host token, spool folder, systemd service, auto-update timer and WatchFor reachable, each with a green dot and its detail, the line everything checks out, and the rows Run the checks again, Repair what can be repaired and Compare with the signed release." src="docs/images/health-check.webp" width="880">
+</picture>
+
+**Health check** — every check green after a standard install, and the
+rows to run them again, repair what can be repaired or compare the binary
+with the signed release.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/update-dark.webp">
+  <img alt="The Update pane of the watchfor-agent screen: the running version and platform, newest marked up to date, and the rows Check for a newer release and Install it." src="docs/images/update.webp" width="880">
+</picture>
+
+**Update** — the running version, whether WatchFor reports a newer
+release, and the rows to check for one and install it, signature verified
+first.
 
 There is nothing to learn: `↑↓` move, `Enter` opens what the cursor is
 on, `Esc` goes back, `q` quits. Inside a section `Tab` steps between the
