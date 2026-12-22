@@ -3,6 +3,17 @@
 Releases are tagged `vX.Y.Z`; every tarball ships with a `checksums.txt`
 signed by the WatchFor release key. Dates are the day the tag was pushed.
 
+## 0.9.4 — 2026-12-22
+
+- **Built with Go 1.27.5.** It fixes four known vulnerabilities in the parts
+  of Go's standard library the agent uses to send its reports and to read
+  answers (GO-2026-7038, GO-2026-7049, GO-2026-7051, GO-2026-7052): most of
+  them let a hostile server make the client burn CPU or memory. Nothing else
+  changes in behaviour.
+- Dependencies: `charmbracelet/bubbletea` 1.3.11, `bubbles` 1.0.1, `huh`
+  1.0.1, `lipgloss` 1.1.1, `x/ansi` 0.12.0 (the terminal screens) and
+  `golang.org/x/crypto` 0.60.0.
+
 ## 0.9.3 — 2026-11-26
 
 - **The installer no longer clears the terminal.** Running the one-line
