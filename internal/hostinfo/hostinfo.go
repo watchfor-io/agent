@@ -81,6 +81,9 @@ func Collect(o Options) metric.Facts {
 	}
 	if m, err := procfs.ReadMeminfo(); err == nil {
 		f.MemTotal = m["MemTotal"]
+		if c, ok, err := procfs.ReadOwnCgroup(); err == nil && ok && c.MemLimit > 0 {
+			f.MemTotal = min(f.MemTotal, c.MemLimit)
+		}
 	}
 	f.PrimaryAddress, f.PrimaryAddress6, f.PrimaryIface = primaryAddress(o.Target)
 	f.Addresses = addresses(f.PrimaryIface)

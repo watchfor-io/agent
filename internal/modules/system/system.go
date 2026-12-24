@@ -1,7 +1,9 @@
 //go:build linux
 
 // Package system collects CPU, load, memory, swap and kernel-wide process
-// counters from /proc.
+// counters from /proc. In a container with limits, CPU and memory are the
+// container's own, measured against what it may use: /proc shows the whole
+// machine there, which may be half idle while the container is at its limit.
 package system
 
 import (
@@ -27,6 +29,11 @@ type module struct {
 	prev   procfs.Stat
 	prevAt time.Time
 	have   bool
+
+	prevCgroup procfs.Cgroup
+	haveCgroup bool
+	prevOOM    uint64
+	haveOOM    bool
 }
 
 func init() { modules.Register("system", New) }
@@ -50,11 +57,24 @@ func (m *module) Collect(_ context.Context, b *metric.Batch) error {
 	if err != nil {
 		return err
 	}
+	own, inContainer, err := procfs.ReadOwnCgroup()
+	if err != nil {
+		return err
+	}
 	now := time.Now()
+	cpuLimited := inContainer && own.CPUs > 0 && own.CPUs < float64(len(st.PerCPU))
+	if cpuLimited {
+		b.Add("cpu.limit", own.CPUs)
+		if m.haveCgroup {
+			containerCPU(b, own, m.prevCgroup, now.Sub(m.prevAt))
+		}
+	}
 	// Rates need two samples; the first tick after start only primes them.
 	if m.have && st.CPU.Total() >= m.prev.CPU.Total() {
-		cpuPercent(b, nil, st.CPU.Sub(m.prev.CPU))
-		if m.cfg.PerCore {
+		if !cpuLimited {
+			cpuPercent(b, nil, st.CPU.Sub(m.prev.CPU))
+		}
+		if m.cfg.PerCore && !cpuLimited {
 			for i := range st.PerCPU {
 				if i < len(m.prev.PerCPU) {
 					cpuPercent(b, metric.Labels{"cpu": strconv.Itoa(i)}, st.PerCPU[i].Sub(m.prev.PerCPU[i]))
@@ -67,6 +87,8 @@ func (m *module) Collect(_ context.Context, b *metric.Batch) error {
 		}
 	}
 	m.prev, m.prevAt, m.have = st, now, true
+	m.prevCgroup, m.haveCgroup = own, inContainer
+	m.oomKills(b, own, inContainer)
 
 	b.Add("cpu.count", float64(len(st.PerCPU)))
 	b.Add("sys.procs_running", float64(st.ProcsRunning))
@@ -85,6 +107,10 @@ func (m *module) Collect(_ context.Context, b *metric.Batch) error {
 	if err != nil {
 		return err
 	}
+	if inContainer && own.MemLimit > 0 && own.MemLimit < mem["MemTotal"] {
+		containerMemory(b, own, mem)
+		return nil
+	}
 	total := mem["MemTotal"]
 	avail := mem["MemAvailable"]
 	if avail == 0 {
@@ -99,15 +125,68 @@ func (m *module) Collect(_ context.Context, b *metric.Batch) error {
 	b.Add("mem.cached_bytes", float64(mem["Cached"]+mem["SReclaimable"]))
 	b.Add("mem.buffers_bytes", float64(mem["Buffers"]))
 	b.Add("mem.used_pct", procfs.Pct(used, total))
-
-	swapTotal := mem["SwapTotal"]
-	swapUsed := swapTotal - min(mem["SwapFree"], swapTotal)
-	b.Add("swap.total_bytes", float64(swapTotal))
-	b.Add("swap.used_bytes", float64(swapUsed))
-	if swapTotal > 0 {
-		b.Add("swap.used_pct", procfs.Pct(swapUsed, swapTotal))
-	}
+	addSwap(b, mem["SwapTotal"], mem["SwapTotal"]-min(mem["SwapFree"], mem["SwapTotal"]))
 	return nil
+}
+
+func addSwap(b *metric.Batch, total, used uint64) {
+	b.Add("swap.total_bytes", float64(total))
+	b.Add("swap.used_bytes", float64(used))
+	if total > 0 {
+		b.Add("swap.used_pct", procfs.Pct(used, total))
+	}
+}
+
+// oomKills adds how many processes the kernel killed for memory since the
+// last sample. The counter is as old as the machine (or the container), so
+// the first reading only primes it: what died before the agent started is
+// not news.
+func (m *module) oomKills(b *metric.Batch, own procfs.Cgroup, inContainer bool) {
+	kills, ok := own.OOMKills, inContainer
+	if !inContainer {
+		kills, ok = procfs.ReadOOMKills()
+	}
+	if ok && m.haveOOM && kills >= m.prevOOM {
+		b.Add("mem.oom_kills", float64(kills-m.prevOOM))
+	}
+	m.prevOOM, m.haveOOM = kills, ok
+}
+
+// containerCPU is the share of the container's limit in use. I/O wait and
+// steal stay out: the kernel keeps them per machine only.
+func containerCPU(b *metric.Batch, cur, prev procfs.Cgroup, since time.Duration) {
+	allowed := since.Seconds() * 1e6 * cur.CPUs
+	if allowed <= 0 || cur.UsageUsec < prev.UsageUsec {
+		return
+	}
+	p := func(cur, prev uint64) float64 {
+		// A burst, or a limit raised between two samples, may go over.
+		return min(float64(cur-min(prev, cur))/allowed*100, 100)
+	}
+	usage := p(cur.UsageUsec, prev.UsageUsec)
+	b.Add("cpu.usage_pct", usage)
+	b.Add("cpu.user_pct", p(cur.UserUsec, prev.UserUsec))
+	b.Add("cpu.system_pct", p(cur.SystemUsec, prev.SystemUsec))
+	b.Add("cpu.idle_pct", 100-usage)
+}
+
+// containerMemory is memory against the container's limit. Cache the kernel
+// takes back before it kills anything does not count as used, the way
+// `docker stats` and Kubernetes count it.
+func containerMemory(b *metric.Batch, c procfs.Cgroup, machine procfs.Meminfo) {
+	used := min(c.MemCurrent-min(c.InactiveFile, c.MemCurrent), c.MemLimit)
+	b.Add("mem.total_bytes", float64(c.MemLimit))
+	b.Add("mem.used_bytes", float64(used))
+	b.Add("mem.available_bytes", float64(c.MemLimit-used))
+	b.Add("mem.free_bytes", float64(c.MemLimit-min(c.MemCurrent, c.MemLimit)))
+	b.Add("mem.cached_bytes", float64(c.File))
+	b.Add("mem.used_pct", procfs.Pct(used, c.MemLimit))
+
+	swap := machine["SwapTotal"]
+	if c.HasSwapLimit {
+		swap = min(c.SwapLimit, swap)
+	}
+	addSwap(b, swap, min(c.SwapCurrent, swap))
 }
 
 func cpuPercent(b *metric.Batch, l metric.Labels, d procfs.CPUTimes) {
