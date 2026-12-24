@@ -3,7 +3,7 @@
 Releases are tagged `vX.Y.Z`; every tarball ships with a `checksums.txt`
 signed by the WatchFor release key. Dates are the day the tag was pushed.
 
-## Unreleased
+## 0.9.5 — 2026-12-24
 
 - **In a container with limits, CPU and memory are the container's own.**
   `/proc` shows the whole machine there, so a container at its CPU limit on
