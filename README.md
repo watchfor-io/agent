@@ -589,7 +589,7 @@ Rules that hold for the whole file:
 
 | Module | Samples | Source |
 | --- | --- | --- |
-| `system` | `cpu.usage_pct`, `cpu.user_pct`, `cpu.system_pct`, `cpu.iowait_pct`, `cpu.steal_pct`, `cpu.idle_pct` (per core with `per_core: true`), `cpu.count`, `load.1/5/15`, `mem.total/used/available/free/cached/buffers_bytes`, `mem.used_pct`, `swap.total/used_bytes`, `swap.used_pct`, `sys.uptime_s`, `sys.procs_running/blocked`, `sys.context_switches_per_s`, `sys.forks_per_s` | `/proc/stat`, `/proc/meminfo`, `/proc/loadavg`, `/proc/uptime` |
+| `system` | `cpu.usage_pct`, `cpu.user_pct`, `cpu.system_pct`, `cpu.iowait_pct`, `cpu.steal_pct`, `cpu.idle_pct` (per core with `per_core: true`), `cpu.count`, `cpu.limit` (in a container with a CPU limit), `load.1/5/15`, `mem.total/used/available/free/cached/buffers_bytes`, `mem.used_pct`, `mem.oom_kills`, `swap.total/used_bytes`, `swap.used_pct`, `sys.uptime_s`, `sys.procs_running/blocked`, `sys.context_switches_per_s`, `sys.forks_per_s` | `/proc/stat`, `/proc/meminfo`, `/proc/loadavg`, `/proc/uptime`, `/proc/vmstat`, `/sys/fs/cgroup` |
 | `disk` | per mount `{mount, device, fs}`: `disk.total/used/free_bytes`, `disk.used_pct`, `disk.inodes_used_pct`; per whole disk `{device}`: `diskio.read/write_bytes_per_s`, `diskio.read/write_ops_per_s`, `diskio.util_pct`, `diskio.await_ms`, `diskio.in_progress` | `statfs(2)`, `/proc/self/mounts`, `/proc/diskstats` |
 | `network` | per interface `{if}`: `net.rx/tx_bytes_per_s`, `net.rx/tx_packets_per_s`, `net.rx/tx_errors_per_s`, `net.rx/tx_dropped_per_s`; `net.sockets_used`, `net.tcp_in_use`, `net.tcp_time_wait`, `net.tcp_orphan`, `net.udp_in_use` | `/proc/net/dev`, `/proc/net/sockstat` |
 | `processes` | `proc.total/running/sleeping/blocked/zombie/stopped`, `proc.threads`; top N `{pid, name, user, container, self}`: `proc.cpu_pct`, `proc.rss_bytes`; per watch `{watch}`: `procwatch.count`, `procwatch.cpu_pct`, `procwatch.rss_bytes`, `procwatch.uptime_s` | `/proc/<pid>/{stat,statm,status,cmdline}` |
@@ -604,6 +604,20 @@ is the bare uid and `container` names the container as
 agent's own process. The cgroup is the signal rather than the pid
 namespace: browser sandboxes and flatpak have their own pid namespace too,
 yet their uid is a real host user.
+
+`mem.oom_kills` counts the processes the kernel killed for memory since the
+last sample: on the whole machine, containers included, or in the container
+the agent runs in.
+
+In a container with limits (cgroup v2) CPU and memory are the container's
+own: `cpu.usage_pct` is the share of its CPU limit in use, `mem.*` is against
+its memory limit, and cache the kernel takes back first is not counted as
+used, the way `docker stats` counts. `/proc` shows the whole machine there,
+which may be half idle while the container is at its limit. `load.*`,
+`cpu.count`, disks and network stay what the kernel shows inside; I/O wait,
+steal, buffers and per-core numbers exist per machine only and are left out.
+An agent in a container that shares the host's processes (`--pid=host`) is
+there to watch the machine and reports the machine.
 
 Every batch also carries what the agent itself costs: `agent.rss_bytes`,
 `agent.cpu_pct` (from the second sample on) and `agent.spool_batches`

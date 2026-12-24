@@ -180,6 +180,15 @@ type Ack struct {
 	LatestVersion string `json:"latest_version"`
 }
 
+// A NAT or firewall that forgets an idle connection says nothing, and what
+// is written into it goes nowhere until TCP gives up. After pingAfter of
+// silence the connection is asked whether it is alive; no answer within
+// pingTimeout closes it, and the next batch dials anew. Variables for tests.
+var (
+	pingAfter   = 20 * time.Second
+	pingTimeout = 10 * time.Second
+)
+
 // Client posts batches to one ingest endpoint with one token, over a
 // transport that insists on TLS 1.2+ and, when given, a private CA.
 type Client struct {
@@ -211,6 +220,7 @@ func New(baseURL, token, caFile string, timeout time.Duration, version string) (
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.TLSClientConfig = tlsCfg
 	transport.ForceAttemptHTTP2 = true
+	transport.HTTP2 = &http.HTTP2Config{SendPingTimeout: pingAfter, PingTimeout: pingTimeout}
 	return &Client{
 		endpoint:  strings.TrimRight(baseURL, "/") + Path,
 		token:     token,

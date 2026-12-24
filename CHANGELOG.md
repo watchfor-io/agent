@@ -3,6 +3,27 @@
 Releases are tagged `vX.Y.Z`; every tarball ships with a `checksums.txt`
 signed by the WatchFor release key. Dates are the day the tag was pushed.
 
+## Unreleased
+
+- **In a container with limits, CPU and memory are the container's own.**
+  `/proc` shows the whole machine there, so a container at its CPU limit on
+  a half idle machine read as 17 % busy. `cpu.usage_pct` is now the share of
+  the limit in use, `mem.total/used/available_bytes` and `mem.used_pct` are
+  against the memory limit (cache the kernel takes back first does not count
+  as used), and the new `cpu.limit` says how many CPUs the container may
+  use. I/O wait, steal and per-core numbers exist per machine only and are
+  left out there. Needs cgroup v2. Nothing changes on a server, in a
+  container without limits, or in one started with `--pid=host` to watch the
+  machine.
+- **Processes killed for memory are counted.** `mem.oom_kills` is how many
+  the kernel killed since the last sample, on the machine (containers
+  included) or in the container the agent runs in.
+- **A connection dropped without a word is noticed within 30 seconds.** A
+  NAT or firewall that forgets an idle connection sends nothing back, and
+  the agent kept writing into it until each request timed out. It now pings
+  a connection that has been silent for 20 seconds and dials a new one when
+  no answer comes. The batch caught in between goes through the spool.
+
 ## 0.9.4 — 2026-12-22
 
 - **Built with Go 1.27.5.** It fixes four known vulnerabilities in the parts

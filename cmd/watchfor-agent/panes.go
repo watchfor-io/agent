@@ -143,9 +143,15 @@ func (s *screen) livePane() string {
 	if v, ok := s.metric("cpu.usage_pct"); ok {
 		user, _ := s.metric("cpu.user_pct")
 		sys, _ := s.metric("cpu.system_pct")
-		io, _ := s.metric("cpu.iowait_pct")
-		steal, _ := s.metric("cpu.steal_pct")
-		line("cpu", bar(v, barW)+stDim.Render(fmt.Sprintf("  user %.0f · system %.0f · i/o wait %.0f · steal %.0f", user, sys, io, steal)))
+		detail := fmt.Sprintf("  user %.0f · system %.0f", user, sys)
+		if limit, ok := s.metric("cpu.limit"); ok {
+			detail += fmt.Sprintf(" · of %.3g CPUs allowed", limit)
+		} else {
+			io, _ := s.metric("cpu.iowait_pct")
+			steal, _ := s.metric("cpu.steal_pct")
+			detail += fmt.Sprintf(" · i/o wait %.0f · steal %.0f", io, steal)
+		}
+		line("cpu", bar(v, barW)+stDim.Render(detail))
 	} else {
 		line("cpu", stDim.Render("one more sample…"))
 	}
